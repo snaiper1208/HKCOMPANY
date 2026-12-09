@@ -1,0 +1,77 @@
+(function(){
+  var KEY='mozzi_dec_kit_v1', st={};
+  try{st=JSON.parse(localStorage.getItem(KEY)||'{}')}catch(e){}
+  function save(){try{localStorage.setItem(KEY,JSON.stringify(st))}catch(e){}}
+  var tick='<svg viewBox="0 0 16 16"><path d="M3.5 8.4l3 3 6-6.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+  // checklists
+  function prog(){
+    var all=document.querySelectorAll('[data-list="plan"] .chk'); if(!all.length)return;
+    var on=document.querySelectorAll('[data-list="plan"] .chk.on');
+    var pc=document.getElementById('pc'),pt=document.getElementById('pt'),pb=document.getElementById('pb');
+    pc.textContent=on.length;pt.textContent=all.length;pb.style.width=(on.length/all.length*100)+'%';
+  }
+  document.querySelectorAll('[data-list]').forEach(function(l){
+    var name=l.getAttribute('data-list');
+    l.querySelectorAll('.chk').forEach(function(c,i){
+      var b=c.querySelector('.box'); if(b)b.innerHTML=tick;
+      var id=name+i; if(st[id])c.classList.add('on');
+      c.setAttribute('role','checkbox');c.setAttribute('tabindex','0');
+      function tg(){c.classList.toggle('on');st[id]=c.classList.contains('on');c.setAttribute('aria-checked',st[id]);save();prog();}
+      c.addEventListener('click',tg);
+      c.addEventListener('keydown',function(e){if(e.key===' '||e.key==='Enter'){e.preventDefault();tg();}});
+    });
+  });
+  document.querySelectorAll('[data-reset]').forEach(function(b){
+    b.addEventListener('click',function(){
+      var name=b.getAttribute('data-reset');
+      document.querySelectorAll('[data-list="'+name+'"] .chk').forEach(function(c,i){c.classList.remove('on');delete st[name+i];});
+      save();prog();
+    });
+  });
+  prog();
+
+  // reveal + bars
+  var io=('IntersectionObserver' in window)?new IntersectionObserver(function(es){
+    es.forEach(function(e){if(e.isIntersecting){e.target.classList.add('in');
+      e.target.querySelectorAll('[data-w]').forEach(function(i){i.style.width=i.getAttribute('data-w')});
+      io.unobserve(e.target);}});
+  },{threshold:.12}):null;
+  document.querySelectorAll('.rv').forEach(function(el){
+    if(io)io.observe(el);else{el.classList.add('in');el.querySelectorAll('[data-w]').forEach(function(i){i.style.width=i.getAttribute('data-w')});}
+  });
+
+  // active tab
+  var tabs=[].slice.call(document.querySelectorAll('.tabs a'));
+  var secs=tabs.map(function(a){return document.querySelector(a.getAttribute('href'))});
+  function onScroll(){
+    var y=window.scrollY+120,cur=-1;
+    secs.forEach(function(s,i){if(s&&s.offsetTop<=y)cur=i});
+    tabs.forEach(function(a,i){a.classList.toggle('on',i===cur)});
+    var f=document.querySelector('.float'),o=document.querySelector('.offer');
+    if(f&&o){var r=o.getBoundingClientRect();f.classList.toggle('show',window.scrollY>600&&r.top>window.innerHeight&&!closed);}
+  }
+  var closed=false;
+  window.addEventListener('scroll',onScroll,{passive:true});onScroll();
+
+  // countdown to 12/14 00:00 KST
+  var end=new Date('2026-12-14T00:00:00+09:00').getTime();
+  function cd(){
+    var box=document.querySelectorAll('[data-cd]'); if(!box.length)return;
+    var left=Math.max(0,end-Date.now());
+    var d=Math.floor(left/864e5),h=Math.floor(left%864e5/36e5),m=Math.floor(left%36e5/6e4),s=Math.floor(left%6e4/1e3);
+    box.forEach(function(b){
+      if(left<=0){b.innerHTML='<div style="flex:1"><b>마감</b><span>무료강의 4일 특가가 끝났어요</span></div>';return;}
+      var v=[d,h,m,s];b.querySelectorAll('b').forEach(function(x,i){x.textContent=(i?String(v[i]).padStart(2,'0'):v[i])});
+    });
+    var fl=document.querySelector('[data-fl]');
+    if(fl)fl.textContent=left>0?(d>0?d+'일 '+h+'시간 남음':h+'시간 '+m+'분 남음'):'마감';
+  }
+  // 9~13 date strip (KST)
+  var kst=new Date(Date.now()+9*36e5), y=kst.getUTCFullYear(), mo=kst.getUTCMonth()+1, dd=kst.getUTCDate();
+  document.querySelectorAll('[data-days] [data-d]').forEach(function(el){
+    var d=+el.getAttribute('data-d'), after=(y>2026||(y===2026&&mo===12&&dd>d)), now=(y===2026&&mo===12&&dd===d);
+    if(after)el.classList.add('past'); if(now)el.classList.add('today');
+  });
+  cd();setInterval(cd,1000);
+})();
