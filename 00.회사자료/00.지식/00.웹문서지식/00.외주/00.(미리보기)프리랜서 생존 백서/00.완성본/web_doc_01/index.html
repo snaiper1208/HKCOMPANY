@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>프리랜서 생존 백서 · 웹 뷰어</title>
+<!--
+  프리랜서 생존 백서 - 웹 뷰어 (이미지 방식, 외부 라이브러리 없음)
+  [폴더 구조]  web_doc.html  +  pages/p01.jpg ~ p50.jpg
+  [이전 버전과 차이] PDF.js(CDN) 대신 미리 변환한 페이지 이미지를 표시 → 404·로딩 멈춤 문제 제거
+  원본 PDF는 텍스트 레이어가 없는 이미지형이라 본문 검색 대신 '목차 검색'을 제공
+-->
+<style>
+  /* ---------- 테마 변수 (라이트/다크) ---------- */
+  :root{
+    --bg:#f4f3f8; --panel:#ffffff; --text:#1f1d2b; --muted:#6b6880;
+    --line:#e4e1ee; --accent:#6a3fc1; --accent-weak:#efe9fb; --hl:#e6ff6b;
+    --shadow:0 4px 24px rgba(40,20,90,.10);
+  }
+  [data-theme="dark"]{
+    --bg:#15141b; --panel:#1f1e27; --text:#ecebf3; --muted:#a19eb5;
+    --line:#2f2d3b; --accent:#a586ff; --accent-weak:#2c2640; --hl:#6c7a1c;
+    --shadow:0 4px 24px rgba(0,0,0,.4);
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%}
+  body{font-family:"Pretendard","Apple SD Gothic Neo","Malgun Gothic",system-ui,sans-serif;
+       background:var(--bg);color:var(--text);display:flex;flex-direction:column}
+  button,input{font:inherit;color:inherit}
+  button{cursor:pointer}
+  :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+  /* ---------- 상단 바 ---------- */
+  header{height:56px;flex:0 0 56px;display:flex;align-items:center;gap:10px;padding:0 14px;
+         background:var(--panel);border-bottom:1px solid var(--line);position:relative;z-index:20}
+  .brand{font-weight:800;font-size:17px;white-space:nowrap;display:flex;align-items:center;gap:8px}
+  .brand .star{color:var(--accent)}
+  .spacer{flex:1}
+  .icon-btn{border:1px solid var(--line);background:var(--panel);border-radius:8px;height:36px;min-width:36px;padding:0 10px}
+  .icon-btn:hover{background:var(--accent-weak)}
+  .primary{background:var(--accent);color:#fff;border:none;border-radius:8px;height:36px;padding:0 14px;font-weight:700}
+  #menuBtn{display:none}
+
+  /* ---------- 레이아웃 ---------- */
+  .wrap{flex:1;display:flex;min-height:0}
+  aside{width:300px;flex:0 0 300px;background:var(--panel);border-right:1px solid var(--line);
+        display:flex;flex-direction:column;min-height:0}
+  .tabs{display:flex;border-bottom:1px solid var(--line)}
+  .tabs button{flex:1;border:none;background:none;padding:12px 0;font-weight:700;color:var(--muted);border-bottom:2px solid transparent}
+  .tabs button.on{color:var(--accent);border-bottom-color:var(--accent)}
+  .pane{flex:1;overflow:auto;padding:10px 8px 30px}
+  .pane[hidden]{display:none}
+
+  /* 목차 */
+  .toc-part{margin:14px 6px 6px;font-size:12px;font-weight:800;color:var(--accent);letter-spacing:.2px}
+  .toc-item{display:flex;justify-content:space-between;gap:8px;width:100%;text-align:left;border:none;background:none;
+            padding:8px 10px;border-radius:8px;font-size:14px;line-height:1.35}
+  .toc-item.lv2{padding-left:24px;font-size:13px;color:var(--muted)}
+  .toc-item:hover{background:var(--accent-weak)}
+  .toc-item.active{background:var(--accent-weak);color:var(--accent);font-weight:700}
+  .toc-item .pg{color:var(--muted);font-size:12px;flex:0 0 auto}
+
+  /* 검색 */
+  .search-box{display:flex;gap:6px;padding:4px 4px 10px}
+  .search-box input{flex:1;min-width:0;height:36px;border:1px solid var(--line);border-radius:8px;padding:0 10px;background:var(--bg)}
+  .result{display:block;width:100%;text-align:left;border:none;background:none;padding:9px 10px;border-radius:8px;font-size:13px;line-height:1.45}
+  .result:hover{background:var(--accent-weak)}
+  .result b{color:var(--accent)}
+  .result mark{background:var(--hl);color:inherit;border-radius:2px}
+  .hint{color:var(--muted);font-size:13px;padding:8px 10px;line-height:1.5}
+
+  /* ---------- 본문(뷰어) ---------- */
+  main{flex:1;display:flex;flex-direction:column;min-width:0}
+  .stage{flex:1;overflow:auto;display:flex;justify-content:center;align-items:flex-start;padding:24px 16px}
+  .page-card{background:#fff;box-shadow:var(--shadow);border-radius:6px;overflow:hidden;position:relative;max-width:100%}
+  #pageImg{display:block;max-width:none;height:auto;background:#fff;min-height:200px}
+  .loading{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#888;background:#fff}
+
+  /* 하단 페이지 내비게이션 */
+  .pager{flex:0 0 auto;display:flex;align-items:center;justify-content:center;gap:10px;padding:10px;
+         background:var(--panel);border-top:1px solid var(--line);flex-wrap:wrap}
+  .pager input{width:56px;height:36px;text-align:center;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
+  .progress{height:3px;background:var(--line)}
+  .progress > div{height:100%;width:0;background:var(--accent);transition:width .2s}
+
+  /* 시작/오류 화면 */
+  .welcome{max-width:520px;margin:8vh auto;background:var(--panel);border:1px solid var(--line);border-radius:14px;
+           padding:28px;text-align:center;box-shadow:var(--shadow);line-height:1.6}
+  .welcome h2{margin:0 0 8px}
+  .drop{margin-top:16px;border:2px dashed var(--line);border-radius:12px;padding:22px;color:var(--muted)}
+  .drop.over{border-color:var(--accent);background:var(--accent-weak)}
+
+  /* ---------- 반응형 (모바일) ---------- */
+  @media (max-width: 860px){
+    #menuBtn{display:inline-block}
+    aside{position:fixed;top:56px;bottom:0;left:0;z-index:30;transform:translateX(-100%);transition:transform .2s;box-shadow:var(--shadow)}
+    aside.open{transform:none}
+    .brand .full{display:none}
+    .stage{padding:12px 6px}
+  }
+</style>
+</head>
+<body>
+<header>
+  <button id="menuBtn" class="icon-btn" type="button" aria-label="목차 열기">☰</button>
+  <div class="brand"><span class="star">✶</span><span>프리랜서 생존 백서</span><span class="full" style="font-weight:500;color:var(--muted);font-size:13px">· 미리보기</span></div>
+  <div class="spacer"></div>
+  <button id="zoomOut" class="icon-btn" type="button" aria-label="축소">－</button>
+  <button id="zoomFit" class="icon-btn" type="button" aria-label="화면 맞춤">맞춤</button>
+  <button id="zoomIn"  class="icon-btn" type="button" aria-label="확대">＋</button>
+  <button id="themeBtn" class="icon-btn" type="button" aria-label="다크 모드 전환">🌙</button>
+</header>
+<div class="progress"><div id="progressBar"></div></div>
+
+<div class="wrap">
+  <!-- ===== 사이드바: 목차 / 검색 ===== -->
+  <aside id="sidebar">
+    <div class="tabs" role="tablist">
+      <button type="button" class="on" data-tab="tocPane">목차</button>
+      <button type="button" data-tab="searchPane">검색</button>
+    </div>
+    <nav class="pane" id="tocPane" aria-label="목차"></nav>
+    <div class="pane" id="searchPane" hidden>
+      <form class="search-box" id="searchForm">
+        <input id="searchInput" type="search" placeholder="목차 검색 (예: 단가, 문의)" aria-label="목차 검색">
+        <button class="primary" type="submit">찾기</button>
+      </form>
+      <div id="searchResults" aria-live="polite"><p class="hint">목차 제목에서 찾아 해당 페이지로 이동해요.</p></div>
+    </div>
+  </aside>
+
+  <!-- ===== 본문 뷰어 ===== -->
+  <main>
+    <div class="stage" id="stage">
+      <div class="page-card" id="pageCard">
+        <img id="pageImg" alt="페이지 이미지">
+        <div class="loading" id="loading" hidden>불러오는 중…</div>
+        <div class="loading" id="errBox" hidden>⚠️ 이미지를 불러오지 못했습니다. pages 폴더 업로드를 확인하세요.</div>
+      </div>
+    </div>
+    <div class="pager">
+      <button id="firstBtn" class="icon-btn" type="button" aria-label="처음">⏮</button>
+      <button id="prevBtn" class="icon-btn" type="button">‹ 이전</button>
+      <input id="pageInput" type="number" min="1" value="1" aria-label="페이지 번호"> <span id="pageTotal">/ -</span>
+      <button id="nextBtn" class="primary" type="button">다음 ›</button>
+      <button id="tocJump" class="icon-btn" type="button">목차</button>
+    </div>
+  </main>
+</div>
+
+<script>
+(() => {
+  'use strict';
+
+  /* =========================================================
+     1. 설정값 - 필요 시 이 부분만 수정하세요
+     ========================================================= */
+  const PAGE_DIR = 'pages/';                                        // 페이지 이미지 폴더 (web_doc.html 기준 상대경로)
+  const TOTAL    = 50;                                              // 전체 페이지 수
+  const pageSrc  = n => PAGE_DIR + 'p' + String(n).padStart(2, '0') + '.jpg'; // 파일명 규칙: p01.jpg ~ p50.jpg
+  const BASE_W   = 1190;                                            // 이미지 원본 가로(px) - 확대 배율 계산용
+
+  // 목차: [단계(1=대목차,2=소목차, 'part'=구분 제목), 제목, 페이지]
+  const TOC = [
+    ['part','시작하기'],
+    [1,'목차 (요약)',1],
+    [1,'상세 목차',2],
+    ['part','PART 0. [입문편] 10년차 프리랜서 로드맵 미리보기'],
+    [1,'10년치 실패 명세서, 먼저 공개합니다',11],
+    [2,'[영수증] 10년간 지불한 수업료',13],
+    ['part','PART 1. [기초편] 돈 잘 버는 전문가로 브랜딩 시작하기'],
+    [1,'PART 1 들어가며',14],
+    [1,'Step 03. 첫 단가표',15],
+    [2,'밥 사준다고 계약이 되는 게 아닙니다',16],
+    [2,'[자가진단] 내 마음속 단가 체크리스트',17],
+    [2,'따라하기 1단계 : 시장 가격 알아내기',19],
+    [2,'2단계 : 최소 시급 역계산 · 고정비',20],
+    [2,'고정비 2. 필수 앱 구독료',21],
+    [2,'3단계 : 첫 단가 정하고 고쳐 나가기',22],
+    ['part','PART 2. [영업 편] 포폴 0개로 첫 계약 따내기'],
+    [1,'PART 2 들어가며',24],
+    [1,'Step 07. 첫 문의',25],
+    [2,'실패썰 : 예산부터 / 주도권',25],
+    [2,'문의가 오면 확인 답장부터',26],
+    [2,'첫 답장 1단계 : 주파수 맞추기',27],
+    [2,'2단계 : 퀄리티 기준 알아내기',28],
+    [2,'3단계 : 일감 키우는 질문하기',29],
+    [2,'4단계 : 예산 알아내기',30],
+    [2,'고객 회신 후 : 반응별 다음 행동',32],
+    [2,'문의 유형별 첫 답장 4가지',35],
+    [2,'유형 1 · 정보가 거의 없는 문의',36],
+    [2,'유형 2 · 레퍼런스를 보낸 문의',37],
+    [2,'유형 3 · 요구사항이 구체적인 문의',38],
+    [2,'유형 4 · 예산이 적은 문의',39],
+    [2,'크몽 1,870만 원 계약 따낸 썰',40],
+    [2,'꼬치꼬치 물어보는 고객',42],
+    ['part','PART 3. [도전 편] 판을 짜는 영업형 대표로 경영하기'],
+    [1,'PART 3 들어가며 · 10가지 질문',43],
+    [1,'Q1. 혼자 다 하면 안 되는 순간',44],
+    [2,'Q1-1 · Q1-2',45],
+    [2,'Q1-3 · 업무 스타일 테스트',46],
+    [2,'테스트 결과별 확장 미션',47],
+    [1,'Q2. 어떤 사람부터 구해야 할까',48],
+    [2,'Q2-2 · 따라하기 : 넘길 업무 정하기',49],
+    [2,'Q2-3 · 사람 고르는 기준',50]
+  ];
+
+  /* =========================================================
+     2. 상태 및 DOM 참조
+     ========================================================= */
+  const $ = id => document.getElementById(id);
+  const img = $('pageImg');
+  const state = { page: 1, zoom: 0 };   // zoom 0 = 화면 너비 맞춤
+
+  /* =========================================================
+     3. 목차
+     ========================================================= */
+  function buildToc(){
+    const pane = $('tocPane');
+    TOC.forEach(([lv, title, pg]) => {
+      if (lv === 'part'){
+        const h = document.createElement('div');
+        h.className = 'toc-part'; h.textContent = title; pane.appendChild(h); return;
+      }
+      pane.appendChild(tocButton(lv, title, pg));
+    });
+  }
+  function tocButton(lv, title, pg){
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'toc-item' + (lv === 2 ? ' lv2' : '');
+    b.dataset.page = pg;
+    b.innerHTML = '<span></span><span class="pg">p.' + pg + '</span>';
+    b.firstChild.textContent = title;                 // XSS 방지
+    b.addEventListener('click', () => { goTo(pg); closeSidebarMobile(); });
+    return b;
+  }
+  function highlightToc(){
+    let active = null;
+    document.querySelectorAll('#tocPane .toc-item').forEach(it => {
+      it.classList.remove('active');
+      if (+it.dataset.page <= state.page) active = it;
+    });
+    if (active){ active.classList.add('active'); active.scrollIntoView({ block: 'nearest' }); }
+  }
+
+  /* =========================================================
+     4. 페이지 표시 (이미지 교체 + 앞뒤 페이지 미리 불러오기)
+     ========================================================= */
+  function applyZoom(){
+    const stageW = $('stage').clientWidth - 32;
+    const w = state.zoom ? BASE_W / 2 * state.zoom : Math.min(stageW, 900);
+    img.style.width = Math.max(200, w) + 'px';
+  }
+  function preload(n){ if (n >= 1 && n <= TOTAL){ const i = new Image(); i.src = pageSrc(n); } }
+
+  function goTo(n){
+    n = Math.max(1, Math.min(TOTAL, parseInt(n, 10) || 1));     // 범위 보정
+    state.page = n;
+    $('errBox').hidden = true;
+    $('loading').hidden = false;
+    img.src = pageSrc(n);
+    img.alt = '프리랜서 생존 백서 ' + n + '페이지';
+    $('pageInput').value = n;
+    $('prevBtn').disabled = $('firstBtn').disabled = n === 1;
+    $('nextBtn').disabled = n === TOTAL;
+    $('progressBar').style.width = (n / TOTAL * 100) + '%';
+    history.replaceState(null, '', '#page=' + n);
+    $('stage').scrollTop = 0;
+    highlightToc();
+    preload(n + 1); preload(n - 1);
+  }
+  img.addEventListener('load',  () => { $('loading').hidden = true; });
+  img.addEventListener('error', () => { $('loading').hidden = true; $('errBox').hidden = false; });
+
+  /* =========================================================
+     5. 목차 검색 (원본 PDF가 이미지형이라 본문 텍스트 없음)
+     ========================================================= */
+  function search(q){
+    const box = $('searchResults');
+    q = q.trim().toLowerCase();
+    box.innerHTML = '';
+    if (!q){ box.innerHTML = '<p class="hint">검색어를 입력해 주세요.</p>'; return; }
+    const hits = TOC.filter(t => t[0] !== 'part' && t[1].toLowerCase().includes(q));
+    const p = document.createElement('p'); p.className = 'hint';
+    p.textContent = hits.length ? hits.length + '개 항목을 찾았어요.' : '"' + q + '" 검색 결과가 없습니다.';
+    box.appendChild(p);
+    hits.forEach(([lv, title, pg]) => box.appendChild(tocButton(lv, title, pg)));
+  }
+
+  /* =========================================================
+     6. 이벤트
+     ========================================================= */
+  $('pageInput').max = TOTAL;
+  $('pageTotal').textContent = '/ ' + TOTAL;
+  $('prevBtn').addEventListener('click', () => goTo(state.page - 1));
+  $('nextBtn').addEventListener('click', () => goTo(state.page + 1));
+  $('firstBtn').addEventListener('click', () => goTo(1));
+  $('tocJump').addEventListener('click', () => goTo(2));
+  $('pageInput').addEventListener('change', e => goTo(e.target.value));
+
+  const curZoom = () => state.zoom || (img.clientWidth / (BASE_W / 2));
+  $('zoomIn').addEventListener('click',  () => { state.zoom = Math.min(3, curZoom() + 0.2); applyZoom(); });
+  $('zoomOut').addEventListener('click', () => { state.zoom = Math.max(0.4, curZoom() - 0.2); applyZoom(); });
+  $('zoomFit').addEventListener('click', () => { state.zoom = 0; applyZoom(); });
+
+  document.addEventListener('keydown', e => {
+    if (e.target.tagName === 'INPUT') return;
+    if (['ArrowRight', 'PageDown'].includes(e.key)) goTo(state.page + 1);
+    if (['ArrowLeft', 'PageUp'].includes(e.key))    goTo(state.page - 1);
+    if (e.key === 'Home') goTo(1);
+    if (e.key === 'End')  goTo(TOTAL);
+  });
+
+  let sx = null;                                                    // 모바일 스와이프
+  $('stage').addEventListener('touchstart', e => { sx = e.touches[0].clientX; }, { passive: true });
+  $('stage').addEventListener('touchend', e => {
+    if (sx === null) return;
+    const dx = e.changedTouches[0].clientX - sx; sx = null;
+    if (Math.abs(dx) > 60 && !state.zoom) goTo(state.page + (dx < 0 ? 1 : -1));
+  });
+
+  let rt; window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => { if (!state.zoom) applyZoom(); }, 150); });
+
+  document.querySelectorAll('.tabs button').forEach(b => b.addEventListener('click', () => {
+    document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('on', x === b));
+    ['tocPane', 'searchPane'].forEach(id => $(id).hidden = id !== b.dataset.tab);
+    if (b.dataset.tab === 'searchPane') $('searchInput').focus();
+  }));
+  $('searchForm').addEventListener('submit', e => { e.preventDefault(); search($('searchInput').value); });
+
+  $('menuBtn').addEventListener('click', () => $('sidebar').classList.toggle('open'));
+  function closeSidebarMobile(){ if (innerWidth <= 860) $('sidebar').classList.remove('open'); }
+
+  const setTheme = t => { document.documentElement.dataset.theme = t; $('themeBtn').textContent = t === 'dark' ? '☀️' : '🌙'; };
+  setTheme(matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+  $('themeBtn').addEventListener('click', () => setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'));
+
+  /* =========================================================
+     7. 시작 (#page=N 지원)
+     ========================================================= */
+  buildToc();
+  applyZoom();
+  const m = location.hash.match(/page=(\d+)/);
+  goTo(m ? +m[1] : 1);
+})();
+</script>
+</body>
+</html>
