@@ -1,0 +1,465 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>프리랜서 생존 백서 · 웹 뷰어</title>
+<!--
+  ==========================================================================
+  프리랜서 생존 백서 - 웹사이트형 PDF 뷰어 (단일 HTML)
+  --------------------------------------------------------------------------
+  [동작 방식]
+   - PDF.js(CDN)로 같은 폴더의 PDF를 페이지 단위로 렌더링합니다.
+   - 왼쪽 목차(TOC)는 PDF 페이지 번호에 매핑되어 있어 클릭하면 해당 페이지로 이동합니다.
+   - PDF 본문 텍스트를 브라우저에서 추출해 전문 검색을 제공합니다.
+  [바꿔야 할 값]
+   - PDF_URL : 함께 둘 PDF 파일명 (기본: '프리랜서 생존 백서.pdf')
+   - TOC     : 목차 제목과 페이지 번호
+  [주의]
+   - file:// 로 직접 열면 브라우저 보안 정책상 PDF 자동 로드가 막힐 수 있습니다.
+     이 경우 화면의 [PDF 열기] 버튼으로 파일을 선택하거나 로컬 서버로 실행하세요.
+     예) python -m http.server 8000  →  http://localhost:8000
+  ==========================================================================
+-->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<style>
+  /* ---------- 테마 변수 (라이트/다크) ---------- */
+  :root{
+    --bg:#f4f3f8; --panel:#ffffff; --text:#1f1d2b; --muted:#6b6880;
+    --line:#e4e1ee; --accent:#6a3fc1; --accent-weak:#efe9fb; --hl:#e6ff6b;
+    --shadow:0 4px 24px rgba(40,20,90,.10);
+  }
+  [data-theme="dark"]{
+    --bg:#15141b; --panel:#1f1e27; --text:#ecebf3; --muted:#a19eb5;
+    --line:#2f2d3b; --accent:#a586ff; --accent-weak:#2c2640; --hl:#6c7a1c;
+    --shadow:0 4px 24px rgba(0,0,0,.4);
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%}
+  body{font-family:"Pretendard","Apple SD Gothic Neo","Malgun Gothic",system-ui,sans-serif;
+       background:var(--bg);color:var(--text);display:flex;flex-direction:column}
+  button,input{font:inherit;color:inherit}
+  button{cursor:pointer}
+  :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+  /* ---------- 상단 바 ---------- */
+  header{height:56px;flex:0 0 56px;display:flex;align-items:center;gap:10px;padding:0 14px;
+         background:var(--panel);border-bottom:1px solid var(--line);position:relative;z-index:20}
+  .brand{font-weight:800;font-size:17px;white-space:nowrap;display:flex;align-items:center;gap:8px}
+  .brand .star{color:var(--accent)}
+  .spacer{flex:1}
+  .icon-btn{border:1px solid var(--line);background:var(--panel);border-radius:8px;height:36px;min-width:36px;padding:0 10px}
+  .icon-btn:hover{background:var(--accent-weak)}
+  .primary{background:var(--accent);color:#fff;border:none;border-radius:8px;height:36px;padding:0 14px;font-weight:700}
+  #menuBtn{display:none}
+
+  /* ---------- 레이아웃 ---------- */
+  .wrap{flex:1;display:flex;min-height:0}
+  aside{width:300px;flex:0 0 300px;background:var(--panel);border-right:1px solid var(--line);
+        display:flex;flex-direction:column;min-height:0}
+  .tabs{display:flex;border-bottom:1px solid var(--line)}
+  .tabs button{flex:1;border:none;background:none;padding:12px 0;font-weight:700;color:var(--muted);border-bottom:2px solid transparent}
+  .tabs button.on{color:var(--accent);border-bottom-color:var(--accent)}
+  .pane{flex:1;overflow:auto;padding:10px 8px 30px}
+  .pane[hidden]{display:none}
+
+  /* 목차 */
+  .toc-part{margin:14px 6px 6px;font-size:12px;font-weight:800;color:var(--accent);letter-spacing:.2px}
+  .toc-item{display:flex;justify-content:space-between;gap:8px;width:100%;text-align:left;border:none;background:none;
+            padding:8px 10px;border-radius:8px;font-size:14px;line-height:1.35}
+  .toc-item.lv2{padding-left:24px;font-size:13px;color:var(--muted)}
+  .toc-item:hover{background:var(--accent-weak)}
+  .toc-item.active{background:var(--accent-weak);color:var(--accent);font-weight:700}
+  .toc-item .pg{color:var(--muted);font-size:12px;flex:0 0 auto}
+
+  /* 검색 */
+  .search-box{display:flex;gap:6px;padding:4px 4px 10px}
+  .search-box input{flex:1;min-width:0;height:36px;border:1px solid var(--line);border-radius:8px;padding:0 10px;background:var(--bg)}
+  .result{display:block;width:100%;text-align:left;border:none;background:none;padding:9px 10px;border-radius:8px;font-size:13px;line-height:1.45}
+  .result:hover{background:var(--accent-weak)}
+  .result b{color:var(--accent)}
+  .result mark{background:var(--hl);color:inherit;border-radius:2px}
+  .hint{color:var(--muted);font-size:13px;padding:8px 10px;line-height:1.5}
+
+  /* ---------- 본문(뷰어) ---------- */
+  main{flex:1;display:flex;flex-direction:column;min-width:0}
+  .stage{flex:1;overflow:auto;display:flex;justify-content:center;align-items:flex-start;padding:24px 16px}
+  .page-card{background:#fff;box-shadow:var(--shadow);border-radius:6px;overflow:hidden;position:relative;max-width:100%}
+  canvas{display:block;max-width:100%;height:auto}
+  .loading{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#888;background:#fff}
+
+  /* 하단 페이지 내비게이션 */
+  .pager{flex:0 0 auto;display:flex;align-items:center;justify-content:center;gap:10px;padding:10px;
+         background:var(--panel);border-top:1px solid var(--line);flex-wrap:wrap}
+  .pager input{width:56px;height:36px;text-align:center;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
+  .progress{height:3px;background:var(--line)}
+  .progress > div{height:100%;width:0;background:var(--accent);transition:width .2s}
+
+  /* 시작/오류 화면 */
+  .welcome{max-width:520px;margin:8vh auto;background:var(--panel);border:1px solid var(--line);border-radius:14px;
+           padding:28px;text-align:center;box-shadow:var(--shadow);line-height:1.6}
+  .welcome h2{margin:0 0 8px}
+  .drop{margin-top:16px;border:2px dashed var(--line);border-radius:12px;padding:22px;color:var(--muted)}
+  .drop.over{border-color:var(--accent);background:var(--accent-weak)}
+
+  /* ---------- 반응형 (모바일) ---------- */
+  @media (max-width: 860px){
+    #menuBtn{display:inline-block}
+    aside{position:fixed;top:56px;bottom:0;left:0;z-index:30;transform:translateX(-100%);transition:transform .2s;box-shadow:var(--shadow)}
+    aside.open{transform:none}
+    .brand .full{display:none}
+    .stage{padding:12px 6px}
+  }
+</style>
+</head>
+<body>
+<header>
+  <button id="menuBtn" class="icon-btn" type="button" aria-label="목차 열기">☰</button>
+  <div class="brand"><span class="star">✶</span><span>프리랜서 생존 백서</span><span class="full" style="font-weight:500;color:var(--muted);font-size:13px">· 미리보기</span></div>
+  <div class="spacer"></div>
+  <button id="zoomOut" class="icon-btn" type="button" aria-label="축소">－</button>
+  <button id="zoomFit" class="icon-btn" type="button" aria-label="화면 맞춤">맞춤</button>
+  <button id="zoomIn"  class="icon-btn" type="button" aria-label="확대">＋</button>
+  <button id="themeBtn" class="icon-btn" type="button" aria-label="다크 모드 전환">🌙</button>
+  <label class="primary" style="display:inline-flex;align-items:center;cursor:pointer">PDF 열기
+    <input id="fileInput" type="file" accept="application/pdf" hidden>
+  </label>
+</header>
+<div class="progress"><div id="progressBar"></div></div>
+
+<div class="wrap">
+  <!-- ===== 사이드바: 목차 / 검색 ===== -->
+  <aside id="sidebar">
+    <div class="tabs" role="tablist">
+      <button type="button" class="on" data-tab="tocPane">목차</button>
+      <button type="button" data-tab="searchPane">검색</button>
+    </div>
+    <nav class="pane" id="tocPane" aria-label="목차"></nav>
+    <div class="pane" id="searchPane" hidden>
+      <form class="search-box" id="searchForm">
+        <input id="searchInput" type="search" placeholder="본문 검색 (예: 단가, 견적)" aria-label="본문 검색">
+        <button class="primary" type="submit">찾기</button>
+      </form>
+      <div id="searchResults" aria-live="polite"><p class="hint">PDF가 열리면 본문 전체를 검색할 수 있어요.</p></div>
+    </div>
+  </aside>
+
+  <!-- ===== 본문 뷰어 ===== -->
+  <main>
+    <div class="stage" id="stage">
+      <div class="welcome" id="welcome">
+        <h2>📖 프리랜서 생존 백서</h2>
+        <div id="welcomeMsg">PDF를 불러오는 중입니다…</div>
+        <div class="drop" id="dropZone">여기에 PDF 파일을 끌어다 놓거나<br>상단의 <b>[PDF 열기]</b>를 눌러 주세요.</div>
+      </div>
+      <div class="page-card" id="pageCard" hidden>
+        <canvas id="canvas"></canvas>
+        <div class="loading" id="loading" hidden>불러오는 중…</div>
+      </div>
+    </div>
+    <div class="pager">
+      <button id="firstBtn" class="icon-btn" type="button" aria-label="처음">⏮</button>
+      <button id="prevBtn" class="icon-btn" type="button">‹ 이전</button>
+      <input id="pageInput" type="number" min="1" value="1" aria-label="페이지 번호"> <span id="pageTotal">/ -</span>
+      <button id="nextBtn" class="primary" type="button">다음 ›</button>
+      <button id="tocJump" class="icon-btn" type="button">목차</button>
+    </div>
+  </main>
+</div>
+
+<script>
+(() => {
+  'use strict';
+
+  /* =========================================================
+     1. 설정값 - 필요 시 이 부분만 수정하세요
+     ========================================================= */
+  const PDF_URL = 'freelancer_book.pdf';     // [수정] 서버 호환을 위해 영문 파일명 권장 (같은 폴더에 업로드)   // 같은 폴더에 둘 PDF 파일명
+  const WORKER  = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+  // 목차: [단계(1=대목차,2=소목차, 'part'=구분 제목), 제목, PDF 페이지]
+  const TOC = [
+    ['part','시작하기'],
+    [1,'목차 (요약)',1],
+    [1,'상세 목차',2],
+    ['part','PART 0. [입문편] 10년차 프리랜서 로드맵 미리보기'],
+    [1,'10년치 실패 명세서, 먼저 공개합니다',11],
+    [2,'[영수증] 10년간 지불한 수업료',13],
+    ['part','PART 1. [기초편] 돈 잘 버는 전문가로 브랜딩 시작하기'],
+    [1,'PART 1 들어가며',14],
+    [1,'Step 03. 첫 단가표',15],
+    [2,'밥 사준다고 계약이 되는 게 아닙니다',16],
+    [2,'[자가진단] 내 마음속 단가 체크리스트',17],
+    [2,'따라하기 1단계 : 시장 가격 알아내기',19],
+    [2,'2단계 : 최소 시급 역계산 · 고정비',20],
+    [2,'고정비 2. 필수 앱 구독료',21],
+    [2,'3단계 : 첫 단가 정하고 고쳐 나가기',22],
+    ['part','PART 2. [영업 편] 포폴 0개로 첫 계약 따내기'],
+    [1,'PART 2 들어가며',24],
+    [1,'Step 07. 첫 문의',25],
+    [2,'실패썰 : 예산부터 / 주도권',25],
+    [2,'문의가 오면 확인 답장부터',26],
+    [2,'첫 답장 1단계 : 주파수 맞추기',27],
+    [2,'2단계 : 퀄리티 기준 알아내기',28],
+    [2,'3단계 : 일감 키우는 질문하기',29],
+    [2,'4단계 : 예산 알아내기',30],
+    [2,'고객 회신 후 : 반응별 다음 행동',32],
+    [2,'문의 유형별 첫 답장 4가지',35],
+    [2,'유형 1 · 정보가 거의 없는 문의',36],
+    [2,'유형 2 · 레퍼런스를 보낸 문의',37],
+    [2,'유형 3 · 요구사항이 구체적인 문의',38],
+    [2,'유형 4 · 예산이 적은 문의',39],
+    [2,'크몽 1,870만 원 계약 따낸 썰',40],
+    [2,'꼬치꼬치 물어보는 고객',42],
+    ['part','PART 3. [도전 편] 판을 짜는 영업형 대표로 경영하기'],
+    [1,'PART 3 들어가며 · 10가지 질문',43],
+    [1,'Q1. 혼자 다 하면 안 되는 순간',44],
+    [2,'Q1-1 · Q1-2',45],
+    [2,'Q1-3 · 업무 스타일 테스트',46],
+    [2,'테스트 결과별 확장 미션',47],
+    [1,'Q2. 어떤 사람부터 구해야 할까',48],
+    [2,'Q2-2 · 따라하기 : 넘길 업무 정하기',49],
+    [2,'Q2-3 · 사람 고르는 기준',50]
+  ];
+
+  /* =========================================================
+     2. 상태 및 DOM 참조
+     ========================================================= */
+  const $ = (id) => document.getElementById(id);
+  const state = {
+    pdf: null,          // PDFDocumentProxy
+    page: 1,            // 현재 페이지
+    total: 0,           // 전체 페이지 수
+    zoom: 0,            // 0 = 화면 너비 맞춤, 그 외 = 배율
+    rendering: false,
+    pending: null,      // 렌더링 중 들어온 다음 요청
+    texts: []           // 검색용 페이지별 텍스트 캐시
+  };
+  const canvas = $('canvas'), ctx = canvas.getContext('2d');
+
+  /* =========================================================
+     3. 목차 렌더링
+     ========================================================= */
+  function buildToc(){
+    const pane = $('tocPane');
+    pane.innerHTML = '';
+    TOC.forEach(([lv, title, pg]) => {
+      if (lv === 'part'){
+        const h = document.createElement('div');
+        h.className = 'toc-part'; h.textContent = title;
+        pane.appendChild(h); return;
+      }
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'toc-item' + (lv === 2 ? ' lv2' : '');
+      b.dataset.page = pg;
+      b.innerHTML = `<span></span><span class="pg">p.${pg}</span>`;
+      b.firstChild.textContent = title;           // XSS 방지: textContent 사용
+      b.addEventListener('click', () => { goTo(pg); closeSidebarMobile(); });
+      pane.appendChild(b);
+    });
+  }
+
+  // 현재 페이지가 속한 목차 항목 강조 (현재 페이지 이하 중 가장 마지막 항목)
+  function highlightToc(){
+    const items = [...document.querySelectorAll('.toc-item')];
+    let active = null;
+    items.forEach(it => { if (+it.dataset.page <= state.page) active = it; it.classList.remove('active'); });
+    if (active){ active.classList.add('active'); active.scrollIntoView({block:'nearest'}); }
+  }
+
+  /* =========================================================
+     4. PDF 로드
+     ========================================================= */
+  async function loadPdf(source){
+    if (!window.pdfjsLib){
+      $('welcomeMsg').innerHTML = '⚠️ PDF.js를 불러오지 못했습니다. 인터넷 연결을 확인해 주세요.';
+      return;
+    }
+    pdfjsLib.GlobalWorkerOptions.workerSrc = WORKER;
+    try{
+      $('welcomeMsg').textContent = 'PDF를 불러오는 중입니다…';
+      const task = pdfjsLib.getDocument(source);
+      state.pdf = await task.promise;
+      state.total = state.pdf.numPages;
+      state.texts = [];
+      $('pageInput').max = state.total;
+      $('pageTotal').textContent = '/ ' + state.total;
+      $('welcome').hidden = true;
+      $('pageCard').hidden = false;
+      // URL 해시(#page=N)가 있으면 그 페이지부터
+      const m = location.hash.match(/page=(\d+)/);
+      goTo(m ? +m[1] : 1);
+      indexText();   // 백그라운드로 검색 색인 생성
+    }catch(err){
+      console.error(err);
+      $('welcomeMsg').innerHTML =
+        '자동으로 PDF를 열지 못했습니다.<br><small>(파일을 직접 열었거나 파일명이 다를 수 있어요)</small>';
+    }
+  }
+
+  /* =========================================================
+     5. 페이지 렌더링 (고해상도 대응 + 연속 요청 큐 처리)
+     ========================================================= */
+  async function render(num){
+    if (state.rendering){ state.pending = num; return; }
+    state.rendering = true;
+    $('loading').hidden = false;
+    try{
+      const page = await state.pdf.getPage(num);
+      const base = page.getViewport({ scale: 1 });
+      // 화면 맞춤: 스테이지 너비 기준(최대 900px), 그 외: 지정 배율
+      const stageW = $('stage').clientWidth - 32;
+      const scale = state.zoom || Math.min(stageW, 900) / base.width;
+      const dpr = window.devicePixelRatio || 1;
+      const vp = page.getViewport({ scale: scale * dpr });
+      canvas.width = vp.width; canvas.height = vp.height;
+      canvas.style.width = (vp.width / dpr) + 'px';
+      await page.render({ canvasContext: ctx, viewport: vp }).promise;
+    }catch(e){ console.error(e); }
+    $('loading').hidden = true;
+    state.rendering = false;
+    if (state.pending !== null){ const n = state.pending; state.pending = null; render(n); }
+  }
+
+  /* =========================================================
+     6. 페이지 이동
+     ========================================================= */
+  function goTo(n){
+    if (!state.pdf) return;
+    n = Math.max(1, Math.min(state.total, parseInt(n, 10) || 1));   // 범위 보정
+    state.page = n;
+    $('pageInput').value = n;
+    $('prevBtn').disabled = $('firstBtn').disabled = n === 1;
+    $('nextBtn').disabled = n === state.total;
+    $('progressBar').style.width = (n / state.total * 100) + '%';
+    history.replaceState(null, '', '#page=' + n);
+    $('stage').scrollTop = 0;
+    render(n);
+    highlightToc();
+  }
+
+  /* =========================================================
+     7. 전문 검색 (PDF 텍스트 추출 후 캐시)
+     ========================================================= */
+  async function indexText(){
+    for (let i = 1; i <= state.total; i++){
+      const page = await state.pdf.getPage(i);
+      const tc = await page.getTextContent();
+      state.texts[i] = tc.items.map(t => t.str).join(' ').replace(/\s+/g, ' ');
+    }
+  }
+  const esc = s => s.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+  async function search(q){
+    const box = $('searchResults');
+    q = q.trim();
+    if (!state.pdf){ box.innerHTML = '<p class="hint">먼저 PDF를 열어 주세요.</p>'; return; }
+    if (q.length < 1){ box.innerHTML = '<p class="hint">검색어를 입력해 주세요.</p>'; return; }
+    if (state.texts.length <= state.total){ box.innerHTML = '<p class="hint">검색 색인을 만드는 중… 잠시 후 다시 시도해 주세요.</p>'; }
+    const hits = [];
+    const lq = q.toLowerCase();
+    for (let i = 1; i <= state.total; i++){
+      const t = state.texts[i]; if (!t) continue;
+      const idx = t.toLowerCase().indexOf(lq);
+      if (idx >= 0){
+        const s = Math.max(0, idx - 30);
+        const snip = t.slice(s, idx) + '\u0000' + t.slice(idx, idx + q.length) + '\u0001' + t.slice(idx + q.length, idx + q.length + 40);
+        hits.push([i, esc(snip).replace('\u0000','<mark>').replace('\u0001','</mark>')]);
+      }
+    }
+    if (!hits.length && state.texts.length > state.total){ box.innerHTML = `<p class="hint">"${esc(q)}" 검색 결과가 없습니다.</p>`; return; }
+    if (!hits.length) return;
+    box.innerHTML = `<p class="hint">${hits.length}개 페이지에서 찾았어요.</p>`;
+    hits.forEach(([pg, html]) => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'result';
+      b.innerHTML = `<b>p.${pg}</b> · …${html}…`;
+      b.addEventListener('click', () => { goTo(pg); closeSidebarMobile(); });
+      box.appendChild(b);
+    });
+  }
+
+  /* =========================================================
+     8. 이벤트 바인딩
+     ========================================================= */
+  $('prevBtn').addEventListener('click', () => goTo(state.page - 1));
+  $('nextBtn').addEventListener('click', () => goTo(state.page + 1));
+  $('firstBtn').addEventListener('click', () => goTo(1));
+  $('tocJump').addEventListener('click', () => goTo(2));
+  $('pageInput').addEventListener('change', e => goTo(e.target.value));
+
+  // 줌: 맞춤(0) ↔ 배율 0.6~3.0
+  const curScale = () => state.zoom || (Math.min($('stage').clientWidth - 32, 900) / 594.75);
+  $('zoomIn').addEventListener('click',  () => { state.zoom = Math.min(3, curScale() + 0.2); render(state.page); });
+  $('zoomOut').addEventListener('click', () => { state.zoom = Math.max(0.6, curScale() - 0.2); render(state.page); });
+  $('zoomFit').addEventListener('click', () => { state.zoom = 0; render(state.page); });
+
+  // 키보드: ← → PageUp PageDown Home End
+  document.addEventListener('keydown', e => {
+    if (e.target.tagName === 'INPUT') return;
+    if (['ArrowRight','PageDown'].includes(e.key)) goTo(state.page + 1);
+    if (['ArrowLeft','PageUp'].includes(e.key))    goTo(state.page - 1);
+    if (e.key === 'Home') goTo(1);
+    if (e.key === 'End')  goTo(state.total);
+  });
+
+  // 모바일 스와이프
+  let sx = null;
+  $('stage').addEventListener('touchstart', e => { sx = e.touches[0].clientX; }, {passive:true});
+  $('stage').addEventListener('touchend', e => {
+    if (sx === null) return;
+    const dx = e.changedTouches[0].clientX - sx; sx = null;
+    if (Math.abs(dx) > 60 && !state.zoom) goTo(state.page + (dx < 0 ? 1 : -1));
+  });
+
+  // 창 크기 변경 시 '맞춤' 모드면 다시 렌더
+  let rt; window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => { if (state.pdf && !state.zoom) render(state.page); }, 200); });
+
+  // 탭 전환
+  document.querySelectorAll('.tabs button').forEach(b => b.addEventListener('click', () => {
+    document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('on', x === b));
+    ['tocPane','searchPane'].forEach(id => $(id).hidden = id !== b.dataset.tab);
+    if (b.dataset.tab === 'searchPane') $('searchInput').focus();
+  }));
+  $('searchForm').addEventListener('submit', e => { e.preventDefault(); search($('searchInput').value); });
+
+  // 모바일 사이드바
+  $('menuBtn').addEventListener('click', () => $('sidebar').classList.toggle('open'));
+  function closeSidebarMobile(){ if (innerWidth <= 860) $('sidebar').classList.remove('open'); }
+
+  // 다크 모드 (저장소를 쓰지 않고 시스템 설정을 기본값으로)
+  const setTheme = t => { document.documentElement.dataset.theme = t; $('themeBtn').textContent = t === 'dark' ? '☀️' : '🌙'; };
+  setTheme(matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+  $('themeBtn').addEventListener('click', () => setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'));
+
+  // 파일 선택 / 드래그앤드롭으로 열기
+  // [수정] MIME 타입(f.type)은 Windows·브라우저 환경에 따라 빈 값('')이나
+  //        'application/x-pdf' 등으로 들어올 수 있어 신뢰하지 않습니다.
+  //        → 파일 앞 4바이트가 '%PDF'인지(실제 PDF 서명) 확인하거나 확장자가 .pdf면 허용합니다.
+  const openFile = async f => {
+    if (!f) return;                                  // 파일 없이 드롭된 경우(텍스트 등) 무시
+    const buf = new Uint8Array(await f.arrayBuffer());
+    const isPdfSig = buf[0] === 0x25 && buf[1] === 0x50 && buf[2] === 0x44 && buf[3] === 0x46; // %PDF
+    const isPdfExt = /\.pdf$/i.test(f.name);
+    if (!isPdfSig && !isPdfExt){ alert('PDF 파일만 열 수 있어요. (선택한 파일: ' + f.name + ')'); return; }
+    loadPdf({ data: buf });
+  };
+  $('fileInput').addEventListener('change', e => openFile(e.target.files[0]));
+  const dz = $('dropZone');
+  ['dragover','dragenter'].forEach(ev => document.addEventListener(ev, e => { e.preventDefault(); dz.classList.add('over'); }));
+  ['dragleave','drop'].forEach(ev => document.addEventListener(ev, e => { e.preventDefault(); dz.classList.remove('over'); }));
+  // [수정] 파일이 실제로 드롭된 경우에만 처리
+  document.addEventListener('drop', e => { const f = e.dataTransfer && e.dataTransfer.files[0]; if (f) openFile(f); });
+  // [수정] 같은 파일을 다시 선택해도 change 이벤트가 발생하도록 값 초기화
+  $('fileInput').addEventListener('click', e => { e.target.value = ''; });
+
+  /* =========================================================
+     9. 시작
+     ========================================================= */
+  buildToc();
+  loadPdf(encodeURI(PDF_URL));   // 한글·공백 파일명 대응
+})();
+</script>
+</body>
+</html>
